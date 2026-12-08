@@ -32,6 +32,17 @@ Copy `app-debug.apk` to the phone, open it, and allow "install unknown apps" whe
    Kick 36, Snare 38, Low Snare 40, Floor 41, Closed HH 42, Tom 48, Open HH 46, Crash 49, Ride 51, Splash 55, Crash 2 57.
    The second kick (right) also sends 36 and the second open hi-hat (right) also sends 46.
 
+## Edit the kit layout
+Tap **LAYOUT** in the top bar. The kit shrinks to make room for the editor panel and every pad gets an outline.
+- **Move:** touch a pad and drag it.
+- **Resize:** pinch a pad with two fingers, or use the Size slider.
+- **Remove:** select a pad and tap *Remove this pad* (it can be brought back from *Add pad > Restore*).
+- **Add:** *Add pad* creates a new pad of any type (kick, snares, toms, hats, cymbals) in the emptiest spot.
+  Added snares get their own rim zone too. Up to 40 pads.
+- **Reset layout:** back to the factory kit (added pads are deleted, sounds are kept).
+Everything is saved automatically. Pads are silent while the editor is open. Added pads send the General MIDI
+note for their type (same notes as the factory pads) and appear in the Sounds and Mixer menus.
+
 ## Mixer (volume knobs)
 Tap **MIXER** in the top bar. There is one knob per drum/cymbal plus a MASTER knob.
 Drag a knob up/down to change its volume live; tap it to hear the pad. Levels are saved,

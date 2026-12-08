@@ -59,6 +59,14 @@ class DrumEngine {
         handler.post { pools[id]?.trigger() }
     }
 
+    /** Frees a pad's sound completely (used when a pad is deleted from the kit). */
+    fun remove(id: Int) {
+        handler.post {
+            pools.remove(id)?.release()
+            gains.remove(id)
+        }
+    }
+
     /** Silence a pad immediately (used for hi-hat choke). */
     fun stop(id: Int) {
         handler.post { pools[id]?.stopAll() }

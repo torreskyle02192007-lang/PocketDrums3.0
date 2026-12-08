@@ -16,6 +16,8 @@ enum class PadType(val mixLabel: String) {
     KICK("Click"),
     SNARE("Snare wires"),
     LOW_SNARE("Snare wires"),
+    SNARE_RIM("Body"),
+    LOW_SNARE_RIM("Body"),
     CLOSED_HAT("Metal vs noise"),
     OPEN_HAT("Metal vs noise"),
     CRASH("Shimmer"),
@@ -23,7 +25,10 @@ enum class PadType(val mixLabel: String) {
     SPLASH("Shimmer"),
     RIDE("Ping / bell"),
     TOM("Stick attack"),
-    FLOOR_TOM("Stick attack")
+    FLOOR_TOM("Stick attack"),
+    TOM_HIGH("Stick attack"),
+    TOM_MID("Stick attack"),
+    TOM_LOW("Stick attack")
 }
 
 /** User-editable sound settings for one pad. */
@@ -39,6 +44,8 @@ data class SoundParams(
             PadType.KICK -> SoundParams(mix = 0.35f, volume = 0.95f)
             PadType.SNARE -> SoundParams(mix = 0.65f)
             PadType.LOW_SNARE -> SoundParams(mix = 0.45f)
+            PadType.SNARE_RIM -> SoundParams(mix = 0.4f, volume = 0.85f)
+            PadType.LOW_SNARE_RIM -> SoundParams(pitchSemitones = -3f, mix = 0.4f, volume = 0.85f)
             PadType.CLOSED_HAT -> SoundParams(mix = 0.5f, volume = 0.7f)
             PadType.OPEN_HAT -> SoundParams(mix = 0.5f, volume = 0.7f)
             PadType.CRASH -> SoundParams(mix = 0.5f, volume = 0.7f)
@@ -47,6 +54,9 @@ data class SoundParams(
             PadType.RIDE -> SoundParams(mix = 0.35f, volume = 0.7f)
             PadType.TOM -> SoundParams(mix = 0.3f)
             PadType.FLOOR_TOM -> SoundParams(mix = 0.3f)
+            PadType.TOM_HIGH -> SoundParams(mix = 0.3f)
+            PadType.TOM_MID -> SoundParams(mix = 0.3f)
+            PadType.TOM_LOW -> SoundParams(mix = 0.3f)
         }
     }
 }
@@ -133,6 +143,8 @@ object DrumSynth {
             PadType.KICK -> kick(pitch, d, tone, mix)
             PadType.SNARE -> snare(pitch, d, tone, mix, 190.0, 21L)
             PadType.LOW_SNARE -> snare(pitch, d, tone, mix, 140.0, 22L)
+            PadType.SNARE_RIM -> rim(pitch, d, tone, mix, 1750.0, 23L)
+            PadType.LOW_SNARE_RIM -> rim(pitch, d, tone, mix, 1450.0, 24L)
             PadType.CLOSED_HAT -> hat(pitch, d, tone, mix, false, 31L)
             PadType.OPEN_HAT -> hat(pitch, d, tone, mix, true, 32L)
             PadType.CRASH -> cymbal(CRASH_SPEC, pitch, d, tone, mix, 41L)
@@ -141,6 +153,9 @@ object DrumSynth {
             PadType.RIDE -> cymbal(RIDE_SPEC, pitch, d, tone, mix, 44L)
             PadType.TOM -> tom(pitch, d, tone, mix, 260.0, 170.0, 0.22, 51L)
             PadType.FLOOR_TOM -> tom(pitch, d, tone, mix, 150.0, 85.0, 0.32, 52L)
+            PadType.TOM_HIGH -> tom(pitch, d, tone, mix, 340.0, 235.0, 0.18, 53L)
+            PadType.TOM_MID -> tom(pitch, d, tone, mix, 235.0, 155.0, 0.24, 54L)
+            PadType.TOM_LOW -> tom(pitch, d, tone, mix, 175.0, 108.0, 0.28, 55L)
         }
         return toPcm(raw, p.volume.toDouble().coerceIn(0.0, 1.0))
     }
@@ -249,6 +264,28 @@ object DrumSynth {
             val body = (sin(ph1) + 0.45 * sin(ph2)) * exp(-t / (0.06 * d))
             val noise = lp.process(hp.process(rnd.nextDouble() * 2 - 1)) * exp(-t / (0.11 * d))
             out[i] = (body * (1.0 - 0.55 * mix) + noise * (0.25 + mix) * 0.9) * attack(t, 0.0005)
+        }
+        return out
+    }
+
+    /** Rim click / side stick: a sharp woody "tock" (short ringing tones + a bright noise tick). */
+    private fun rim(pitch: Double, d: Double, tone: Double, mix: Double, base: Double, seed: Long): DoubleArray {
+        val n = (0.16 * d * SR).toInt()
+        val out = DoubleArray(n)
+        val rnd = Random(seed)
+        val bp = Biquad(Biquad.BAND, (3200.0 + 2500.0 * tone) * pitch, 1.4)
+        var ph1 = 0.0
+        var ph2 = 0.0
+        var ph3 = 0.0
+        for (i in 0 until n) {
+            val t = i / SR
+            ph1 += TWO_PI * base * pitch / SR
+            ph2 += TWO_PI * base * 1.62 * pitch / SR
+            ph3 += TWO_PI * base * 0.5 * pitch / SR
+            val wood = (sin(ph1) + 0.6 * sin(ph2)) * exp(-t / (0.018 * d))
+            val low = sin(ph3) * exp(-t / (0.03 * d)) * (1.0 - mix) * 0.5
+            val tick = bp.process(rnd.nextDouble() * 2 - 1) * exp(-t / (0.012 * d)) * (0.4 + mix)
+            out[i] = (wood * 0.8 + low + tick) * attack(t, 0.0002)
         }
         return out
     }

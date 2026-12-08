@@ -78,6 +78,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -90,6 +91,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -151,6 +153,8 @@ fun DrumApp(vm: DrumViewModel) {
     var selected by remember { mutableIntStateOf(0) }
     var confirmReset by remember { mutableStateOf(false) }
     var mixerOpen by remember { mutableStateOf(false) }
+    var layoutOpen by remember { mutableStateOf(false) }
+    var editSel by remember { mutableIntStateOf(8) }
 
     Column(
         Modifier
@@ -160,16 +164,22 @@ fun DrumApp(vm: DrumViewModel) {
     ) {
         TopBar(
             vm = vm,
-            onMenu = { panelOpen = !panelOpen; if (panelOpen) mixerOpen = false },
-            onMixer = { mixerOpen = !mixerOpen; if (mixerOpen) panelOpen = false },
+            layoutOpen = layoutOpen,
+            onMenu = { panelOpen = !panelOpen; if (panelOpen) { mixerOpen = false; layoutOpen = false } },
+            onMixer = { mixerOpen = !mixerOpen; if (mixerOpen) { panelOpen = false; layoutOpen = false } },
+            onLayout = { layoutOpen = !layoutOpen; if (layoutOpen) { panelOpen = false; mixerOpen = false } },
             onReset = { confirmReset = true }
         )
         KitArea(
             vm = vm,
             panelOpen = panelOpen,
-            selected = selected,
+            selected = selected.coerceIn(0, vm.pads.lastIndex),
             onSelect = { selected = it },
             onClose = { panelOpen = false },
+            layoutOpen = layoutOpen,
+            editSelected = editSel.coerceIn(0, vm.pads.lastIndex),
+            onEditSelect = { editSel = it },
+            onLayoutClose = { layoutOpen = false },
             mixerOpen = mixerOpen,
             onMixerClose = { mixerOpen = false },
             onPadHit = { id -> if (panelOpen) selected = id },
@@ -199,6 +209,10 @@ private fun KitArea(
     selected: Int,
     onSelect: (Int) -> Unit,
     onClose: () -> Unit,
+    layoutOpen: Boolean,
+    editSelected: Int,
+    onEditSelect: (Int) -> Unit,
+    onLayoutClose: () -> Unit,
     mixerOpen: Boolean,
     onMixerClose: () -> Unit,
     onPadHit: (Int) -> Unit,
@@ -208,7 +222,11 @@ private fun KitArea(
         DrumKitView(
             vm = vm,
             onPadHit = onPadHit,
-            modifier = Modifier.fillMaxSize()
+            editMode = layoutOpen,
+            editSelected = editSelected,
+            onEditSelect = onEditSelect,
+            // While editing, the kit shrinks to the left of the panel so every pad stays reachable.
+            modifier = Modifier.fillMaxSize().padding(end = if (layoutOpen) LayoutPanelWidth else 0.dp)
         )
         AnimatedVisibility(
             visible = panelOpen,
@@ -224,6 +242,19 @@ private fun KitArea(
             )
         }
         AnimatedVisibility(
+            visible = layoutOpen,
+            modifier = Modifier.align(Alignment.CenterEnd),
+            enter = slideInHorizontally { it } + fadeIn(),
+            exit = slideOutHorizontally { it } + fadeOut()
+        ) {
+            LayoutPanel(
+                vm = vm,
+                selected = editSelected,
+                onSelect = onEditSelect,
+                onClose = onLayoutClose
+            )
+        }
+        AnimatedVisibility(
             visible = mixerOpen,
             modifier = Modifier.align(Alignment.BottomCenter),
             enter = slideInVertically { it } + fadeIn(),
@@ -234,6 +265,8 @@ private fun KitArea(
     }
 }
 
+private val LayoutPanelWidth = 300.dp
+private val Sky = Color(0xFF38BDF8)
 private val Ember = Color(0xFFFF7A3D)
 private val Cream = Color(0xFFF3EBDD)
 private val Ink = Color(0xFF0B0E14)
@@ -299,7 +332,7 @@ private fun BarButton(
             .background(if (active) color.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f))
             .border(1.dp, if (active) color else Color.White.copy(alpha = 0.10f), RoundedCornerShape(19.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -309,7 +342,14 @@ private fun BarButton(
 }
 
 @Composable
-private fun TopBar(vm: DrumViewModel, onMenu: () -> Unit, onMixer: () -> Unit, onReset: () -> Unit) {
+private fun TopBar(
+    vm: DrumViewModel,
+    layoutOpen: Boolean,
+    onMenu: () -> Unit,
+    onMixer: () -> Unit,
+    onLayout: () -> Unit,
+    onReset: () -> Unit
+) {
     val recording = vm.isRecording
     val pulse by rememberInfiniteTransition(label = "rec").animateFloat(
         initialValue = 1f, targetValue = 0.35f,
@@ -333,7 +373,7 @@ private fun TopBar(vm: DrumViewModel, onMenu: () -> Unit, onMixer: () -> Unit, o
             }
             Text("synth drum kit", color = Muted, fontSize = 10.sp)
         }
-        Spacer(Modifier.width(20.dp))
+        Spacer(Modifier.width(12.dp))
 
         BarButton("Sounds", Ember, onClick = onMenu) {
             Icon(Icons.Default.Menu, contentDescription = "Customize sounds", tint = Cream, modifier = Modifier.size(18.dp))
@@ -348,6 +388,16 @@ private fun TopBar(vm: DrumViewModel, onMenu: () -> Unit, onMixer: () -> Unit, o
                         strokeWidth = 2.5f, cap = StrokeCap.Round)
                     drawCircle(Cream, w * 0.1f, Offset(x, size.height * (0.7f - 0.2f * i)))
                 }
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        BarButton("Layout", Sky, active = layoutOpen, onClick = onLayout) {
+            Canvas(Modifier.size(18.dp)) {
+                val c = center
+                val a = size.minDimension * 0.42f
+                drawLine(Sky, Offset(c.x - a, c.y), Offset(c.x + a, c.y), strokeWidth = 2.5f, cap = StrokeCap.Round)
+                drawLine(Sky, Offset(c.x, c.y - a), Offset(c.x, c.y + a), strokeWidth = 2.5f, cap = StrokeCap.Round)
+                drawCircle(Cream, size.minDimension * 0.12f, c)
             }
         }
         Spacer(Modifier.weight(1f))
@@ -384,19 +434,43 @@ private fun TopBar(vm: DrumViewModel, onMenu: () -> Unit, onMixer: () -> Unit, o
 
 // ------------------------------------------------------------------ kit + multi-touch
 
+/** Index of the pad under [pos] (smallest distance to a centre wins), or -1. Optionally returns the 0..1 distance. */
+private fun pickPad(pads: List<Pad>, pos: Offset, s: Float, offX: Float, offY: Float, outDist: FloatArray? = null): Int {
+    var best = -1
+    var bestD = 1f
+    for (pad in pads) {
+        if (pad.hidden || !pad.enabled) continue
+        val dx = pos.x - (offX + pad.cx * s)
+        val dy = pos.y - (offY + pad.cy * s)
+        val d = sqrt(dx * dx + dy * dy) / (pad.r * s)
+        if (d <= bestD) { bestD = d; best = pad.id }
+    }
+    if (outDist != null) outDist[0] = bestD
+    return best
+}
+
 @Composable
-private fun DrumKitView(vm: DrumViewModel, onPadHit: (Int) -> Unit, modifier: Modifier = Modifier) {
-    val pads = DrumKit.pads
-    val flashes = remember { pads.map { Animatable(0f) } }
+private fun DrumKitView(
+    vm: DrumViewModel,
+    onPadHit: (Int) -> Unit,
+    editMode: Boolean,
+    editSelected: Int,
+    onEditSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val flashes = remember { HashMap<Int, Animatable<Float, AnimationVector1D>>() }
+    fun flashOf(id: Int) = flashes.getOrPut(id) { Animatable(0f) }
     val onHit by rememberUpdatedState(onPadHit)
+    val onSelect by rememberUpdatedState(onEditSelect)
     val density = LocalDensity.current
 
     // Flash/scale animation for every sound that plays (touch, playback, preview)
     LaunchedEffect(vm) {
         vm.hits.collect { id ->
             launch {
-                flashes[id].snapTo(1f)
-                flashes[id].animateTo(0f, tween(240, easing = FastOutSlowInEasing))
+                val f = flashOf(id)
+                f.snapTo(1f)
+                f.animateTo(0f, tween(240, easing = FastOutSlowInEasing))
             }
         }
     }
@@ -434,63 +508,105 @@ private fun DrumKitView(vm: DrumViewModel, onPadHit: (Int) -> Unit, modifier: Mo
         }
 
         // Pads
-        pads.sortedBy { it.z }.forEach { pad ->
-            PadView(
-                pad = pad,
-                flash = flashes[pad.id],
-                modifier = Modifier
-                    .offset {
-                        IntOffset(
-                            (offX + (pad.cx - pad.r) * s).roundToInt(),
-                            (offY + (pad.cy - pad.r) * s).roundToInt()
-                        )
-                    }
-                    .size(with(density) { (pad.r * 2f * s).toDp() })
-            )
+        vm.pads.filter { !it.hidden && it.enabled }.sortedBy { it.z }.forEach { pad ->
+            key(pad.id) {
+                PadView(
+                    pad = pad,
+                    flash = flashOf(pad.id),
+                    rimFlash = if (pad.rimId >= 0) flashOf(pad.rimId) else null,
+                    modifier = Modifier
+                        .offset {
+                            IntOffset(
+                                (offX + (pad.cx - pad.r) * s).roundToInt(),
+                                (offY + (pad.cy - pad.r) * s).roundToInt()
+                            )
+                        }
+                        .size(with(density) { (pad.r * 2f * s).toDp() })
+                )
+            }
         }
 
-        // Touch layer: ONE pointer handler for the whole kit. A pad fires on finger DOWN,
-        // and every additional finger that lands while others are held fires too.
+        // Layout editor: outline every pad, highlight the selected one
+        if (editMode) {
+            Canvas(Modifier.fillMaxSize()) {
+                vm.pads.forEach { pad ->
+                    if (pad.hidden || !pad.enabled) return@forEach
+                    val c = Offset(offX + pad.cx * s, offY + pad.cy * s)
+                    if (pad.id == editSelected) {
+                        drawCircle(Sky.copy(alpha = 0.16f), pad.r * s, c)
+                        drawCircle(Sky, pad.r * s, c, style = Stroke(width = 5f))
+                    } else {
+                        drawCircle(
+                            Color.White.copy(alpha = 0.40f), pad.r * s, c,
+                            style = Stroke(width = 2f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f)))
+                        )
+                    }
+                }
+            }
+        }
+
+        // Touch layer: ONE pointer handler for the whole kit.
         Box(
             Modifier
                 .fillMaxSize()
-                .pointerInput(s, offX, offY) {
-                    fun pick(pos: Offset): Int {
-                        var best = -1
-                        var bestD = 1f
-                        for (pad in pads) {
-                            val dx = pos.x - (offX + pad.cx * s)
-                            val dy = pos.y - (offY + pad.cy * s)
-                            val d = sqrt(dx * dx + dy * dy) / (pad.r * s)
-                            if (d <= bestD) { bestD = d; best = pad.id }
-                        }
-                        return best
-                    }
-
-                    fun fire(pos: Offset) {
-                        val id = pick(pos)
-                        if (id >= 0) {
-                            vm.hit(id)
-                            onHit(id)
-                        }
-                    }
-
-                    awaitEachGesture {
-                        val first = awaitFirstDown(requireUnconsumed = false)
-                        first.consume()
-                        val active = hashSetOf(first.id)
-                        fire(first.position)
-                        do {
-                            val event = awaitPointerEvent()
-                            for (c in event.changes) {
-                                if (c.changedToDown() && active.add(c.id)) {
-                                    fire(c.position)
-                                    c.consume()
-                                } else if (c.changedToUp()) {
-                                    active.remove(c.id)
+                .pointerInput(s, offX, offY, editMode) {
+                    if (editMode) {
+                        // Edit: touch a pad to select it, drag to move it, pinch with two fingers to resize it.
+                        awaitEachGesture {
+                            val first = awaitFirstDown(requireUnconsumed = false)
+                            first.consume()
+                            val id = pickPad(vm.pads, first.position, s, offX, offY)
+                            if (id < 0) return@awaitEachGesture
+                            onSelect(id)
+                            do {
+                                val event = awaitPointerEvent()
+                                val down = event.changes.filter { it.pressed }
+                                if (down.size >= 2) {
+                                    val a = down[0]
+                                    val b = down[1]
+                                    val prev = (a.previousPosition - b.previousPosition).getDistance()
+                                    val cur = (a.position - b.position).getDistance()
+                                    if (prev > 8f && cur > 0f) vm.resizePad(id, vm.pads[id].r * (cur / prev))
+                                } else if (down.size == 1) {
+                                    val c = down[0]
+                                    val delta = c.position - c.previousPosition
+                                    if (delta != Offset.Zero) vm.movePad(id, delta.x / s, delta.y / s)
                                 }
+                                event.changes.forEach { it.consume() }
+                            } while (event.changes.any { it.pressed })
+                            vm.saveLayout(id)
+                        }
+                    } else {
+                        // Play: a pad fires on finger DOWN, and every additional finger that lands
+                        // while others are held fires too. The outer ring of a drum fires its rim sound.
+                        fun fire(pos: Offset) {
+                            val dist = FloatArray(1)
+                            var id = pickPad(vm.pads, pos, s, offX, offY, dist)
+                            if (id >= 0) {
+                                val hit = vm.pads[id]
+                                if (hit.rimId >= 0 && dist[0] >= DrumKit.RIM_START) id = hit.rimId
+                                vm.hit(id)
+                                onHit(id)
                             }
-                        } while (event.changes.any { it.pressed })
+                        }
+
+                        awaitEachGesture {
+                            val first = awaitFirstDown(requireUnconsumed = false)
+                            first.consume()
+                            val active = hashSetOf(first.id)
+                            fire(first.position)
+                            do {
+                                val event = awaitPointerEvent()
+                                for (c in event.changes) {
+                                    if (c.changedToDown() && active.add(c.id)) {
+                                        fire(c.position)
+                                        c.consume()
+                                    } else if (c.changedToUp()) {
+                                        active.remove(c.id)
+                                    }
+                                }
+                            } while (event.changes.any { it.pressed })
+                        }
                     }
                 }
         )
@@ -500,7 +616,12 @@ private fun DrumKitView(vm: DrumViewModel, onPadHit: (Int) -> Unit, modifier: Mo
 // ------------------------------------------------------------------ pad drawing
 
 @Composable
-private fun PadView(pad: Pad, flash: Animatable<Float, AnimationVector1D>, modifier: Modifier) {
+private fun PadView(
+    pad: Pad,
+    flash: Animatable<Float, AnimationVector1D>,
+    rimFlash: Animatable<Float, AnimationVector1D>?,
+    modifier: Modifier
+) {
     val paint = remember {
         AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
             textAlign = AndroidPaint.Align.CENTER
@@ -526,6 +647,16 @@ private fun PadView(pad: Pad, flash: Animatable<Float, AnimationVector1D>, modif
 
         val f = flash.value
         if (f > 0f) drawCircle(Color.White.copy(alpha = 0.55f * f), r, c)
+
+        // Rim hit: light up only the outer ring
+        val rf = rimFlash?.value ?: 0f
+        if (rf > 0f) {
+            val inner = r * DrumKit.RIM_START
+            drawCircle(
+                Color.White.copy(alpha = 0.8f * rf), (r + inner) / 2f, c,
+                style = Stroke(width = r - inner)
+            )
+        }
     }
 }
 
@@ -587,6 +718,151 @@ private fun DrawScope.drawDrum(c: Offset, r: Float, rim: Color, head: Color) {
     }
 }
 
+// ------------------------------------------------------------------ layout editor
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LayoutPanel(
+    vm: DrumViewModel,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    onClose: () -> Unit
+) {
+    var addOpen by remember { mutableStateOf(false) }
+    var confirmReset by remember { mutableStateOf(false) }
+    val onKit = vm.pads.filter { !it.hidden && it.enabled }
+    val removed = vm.pads.filter { !it.hidden && !it.enabled }
+    val pad = vm.pads.getOrNull(selected)?.takeIf { !it.hidden && it.enabled }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxHeight()
+            .width(LayoutPanelWidth)
+            .pointerInput(Unit) { detectTapGestures { } }, // swallow touches
+        color = PanelBg,
+        shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
+    ) {
+        Column(
+            Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Edit layout", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text(
+                        "Drag a pad to move it. Pinch it with two fingers, or use the slider, to resize.",
+                        fontSize = 12.sp, color = Muted
+                    )
+                }
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                }
+            }
+
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                onKit.forEach { pd ->
+                    FilterChip(
+                        selected = pd.id == selected,
+                        onClick = { onSelect(pd.id) },
+                        label = { Text(pd.label, fontSize = 12.sp) }
+                    )
+                }
+            }
+
+            if (pad != null) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.size(12.dp).clip(CircleShape).background(pad.color))
+                    Text(pad.label, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                }
+                ParamSlider(
+                    label = "Size", valueText = "${pad.r.roundToInt()}",
+                    value = pad.r, range = DrumKit.MIN_R..DrumKit.MAX_R,
+                    onChange = { vm.resizePad(pad.id, it) },
+                    onDone = { vm.saveLayout(pad.id) }
+                )
+                OutlinedButton(onClick = {
+                    vm.removePad(pad.id)
+                    onSelect(vm.pads.firstOrNull { !it.hidden && it.enabled }?.id ?: 0)
+                }) { Text("Remove this pad") }
+            } else {
+                Text("Tap a pad on the kit to select it.", fontSize = 13.sp, color = Muted)
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Sky, contentColor = Ink),
+                    onClick = { addOpen = true }
+                ) { Text("Add pad") }
+                OutlinedButton(onClick = { confirmReset = true }) { Text("Reset layout") }
+            }
+            if (vm.layoutStatus.isNotEmpty()) {
+                Text(vm.layoutStatus, fontSize = 12.sp, color = Color(0xFFF59E0B))
+            }
+            Text("Changes are saved automatically.", fontSize = 11.sp, color = Muted)
+            Button(
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Ember, contentColor = Ink),
+                onClick = onClose
+            ) { Text("Done") }
+        }
+    }
+
+    if (addOpen) {
+        AlertDialog(
+            onDismissRequest = { addOpen = false },
+            title = { Text("Add a pad") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    if (removed.isNotEmpty()) {
+                        Text("Removed pads", fontSize = 12.sp, color = Muted)
+                        removed.forEach { pd ->
+                            TextButton(onClick = {
+                                vm.restorePad(pd.id)
+                                onSelect(pd.id)
+                                addOpen = false
+                            }) { Text("Restore ${pd.label}") }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    Text("New pad", fontSize = 12.sp, color = Muted)
+                    DrumKit.addable.forEach { type ->
+                        TextButton(onClick = {
+                            val id = vm.addPad(type)
+                            if (id >= 0) onSelect(id)
+                            addOpen = false
+                        }) { Text(DrumKit.styleFor(type).label) }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { addOpen = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (confirmReset) {
+        AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            title = { Text("Reset the layout?") },
+            text = { Text("Every pad goes back to its original position and size, removed pads come back, and pads you added are deleted. Sounds stay as they are.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.resetLayout()
+                    onSelect(8)
+                    confirmReset = false
+                }) { Text("Reset") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmReset = false }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
 // ------------------------------------------------------------------ customize menu
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -597,7 +873,7 @@ private fun CustomizePanel(
     onSelect: (Int) -> Unit,
     onClose: () -> Unit
 ) {
-    val pad = DrumKit.pads[selected]
+    val pad = vm.pads[selected]
     val p = vm.params[selected]
     val defaults = SoundParams.defaultFor(pad.type)
     val wavName = vm.customNames[selected]
@@ -635,7 +911,7 @@ private fun CustomizePanel(
                 Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                DrumKit.pads.forEach { pd ->
+                vm.pads.filter { vm.isActive(it) }.forEach { pd ->
                     FilterChip(
                         selected = pd.id == selected,
                         onClick = { onSelect(pd.id); vm.hit(pd.id) },
@@ -792,7 +1068,7 @@ private fun MixerPanel(vm: DrumViewModel, onClose: () -> Unit) {
                     onDone = { vm.saveMixer() },
                     onTap = null
                 )
-                DrumKit.pads.forEach { pad ->
+                vm.pads.filter { vm.isActive(it) }.forEach { pad ->
                     Knob(
                         label = pad.label, value = vm.gains[pad.id], color = pad.color,
                         onChange = { vm.setGain(pad.id, it) },

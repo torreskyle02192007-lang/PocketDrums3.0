@@ -12,7 +12,9 @@ object WavLoader {
     private const val OUT_RATE = DrumSynth.SAMPLE_RATE
 
     fun decode(b: ByteArray): ShortArray {
-        require(b.size > 44 && tag(b, 0) == "RIFF" && tag(b, 8) == "WAVE") { "That is not a WAV file" }
+        require(b.size >= 44 && tag(b, 8) == "WAVE" && tag(b, 0) in setOf("RIFF", "RF64", "BW64")) {
+            "That is not a WAV file"
+        }
 
         var fmtTag = 0
         var channels = 0
@@ -21,26 +23,49 @@ object WavLoader {
         var dataOff = -1
         var dataLen = 0
 
+        fun readFmt(body: Int, len: Long) {
+            fmtTag = le16(b, body)
+            channels = le16(b, body + 2)
+            rate = le32(b, body + 4)
+            bits = le16(b, body + 14)
+            if (fmtTag == 0xFFFE && len >= 26 && body + 26 <= b.size) fmtTag = le16(b, body + 24)
+        }
+
+        fun readData(body: Int, len: Long) {
+            val remaining = (b.size - body).toLong()
+            // len 0 or 0xFFFFFFFF = writer never filled in the size (streamed / live-recorded files)
+            dataOff = body
+            dataLen = (if (len == 0L || len > remaining) remaining else len).toInt()
+        }
+
+        // Walk the chunks. Unlike a strict reader this keeps going after "data" (some files put
+        // "fmt " after it) and tolerates writers that forget the pad byte after odd-sized chunks.
         var pos = 12L
         while (pos + 8 <= b.size) {
             val id = tag(b, pos.toInt())
-            val len = le32(b, pos.toInt()).toLong() and 0xFFFFFFFFL
+            val len = le32(b, pos.toInt() + 4).toLong() and 0xFFFFFFFFL // chunk size sits right after the 4-byte id
             val body = (pos + 8).toInt()
-            if (id == "fmt " && body + 16 <= b.size) {
-                fmtTag = le16(b, body)
-                channels = le16(b, body + 2)
-                rate = le32(b, body + 4)
-                bits = le16(b, body + 14)
-                if (fmtTag == 0xFFFE && len >= 26 && body + 26 <= b.size) fmtTag = le16(b, body + 24)
-            } else if (id == "data") {
-                dataOff = body
-                dataLen = min(len, (b.size - body).toLong()).toInt()
-                break
-            }
-            pos = body + len + (len and 1L)
+            if (id == "fmt " && channels == 0 && body + 16 <= b.size) readFmt(body, len)
+            else if (id == "data" && dataOff < 0) readData(body, len)
+            if (channels > 0 && dataOff >= 0) break
+
+            val unpadded = body + len
+            val padded = unpadded + (len and 1L)
+            pos = if (padded != unpadded && !looksLikeChunk(b, padded) && looksLikeChunk(b, unpadded)) unpadded else padded
         }
 
-        require(dataOff >= 0 && channels > 0 && rate > 0) { "Damaged WAV file" }
+        // Last resort for badly written headers: look for the markers directly.
+        if (channels == 0) {
+            val i = indexOf(b, "fmt ", 12)
+            if (i >= 0 && i + 24 <= b.size) readFmt(i + 8, le32(b, i + 4).toLong() and 0xFFFFFFFFL)
+        }
+        if (dataOff < 0) {
+            val i = indexOf(b, "data", 12)
+            if (i >= 0 && i + 8 <= b.size) readData(i + 8, le32(b, i + 4).toLong() and 0xFFFFFFFFL)
+        }
+
+        require(channels > 0 && rate > 0) { "This WAV has no readable format header" }
+        require(dataOff >= 0) { "This WAV has no audio data" }
         val supported = (fmtTag == 1 && bits in intArrayOf(8, 16, 24, 32)) ||
             (fmtTag == 3 && bits in intArrayOf(32, 64))
         require(supported) { "Unsupported WAV format. Use a normal PCM or float .wav (not MP3 / ADPCM)." }
@@ -84,6 +109,28 @@ object WavLoader {
     }
 
     private fun tag(b: ByteArray, o: Int) = String(b, o, 4, Charsets.ISO_8859_1)
+
+    /** True if 4 printable ASCII bytes (and a size field) follow at [o], i.e. a chunk header plausibly starts there. */
+    private fun looksLikeChunk(b: ByteArray, o: Long): Boolean {
+        if (o < 0 || o + 8 > b.size) return false
+        for (i in 0 until 4) {
+            val c = b[(o + i).toInt()].toInt()
+            if (c < 0x20 || c > 0x7E) return false
+        }
+        return true
+    }
+
+    private fun indexOf(b: ByteArray, marker: String, from: Int): Int {
+        val m = marker.toByteArray(Charsets.ISO_8859_1)
+        var i = from
+        while (i + m.size <= b.size) {
+            var ok = true
+            for (j in m.indices) if (b[i + j] != m[j]) { ok = false; break }
+            if (ok) return i
+            i++
+        }
+        return -1
+    }
     private fun le16(b: ByteArray, o: Int) = (b[o].toInt() and 0xFF) or ((b[o + 1].toInt() and 0xFF) shl 8)
     private fun le32(b: ByteArray, o: Int) =
         (b[o].toInt() and 0xFF) or ((b[o + 1].toInt() and 0xFF) shl 8) or

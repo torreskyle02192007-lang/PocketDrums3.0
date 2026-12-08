@@ -16,7 +16,24 @@ class MidiOut(ctx: Context) {
     private val h = Handler(Looper.getMainLooper())
     @Volatile private var port: MidiInputPort? = null
 
-    private val notes = intArrayOf(49, 55, 57, 51, 48, 40, 46, 42, 38, 41, 36, 36, 46)
+    /** General MIDI drum note for each kind of pad. */
+    private fun noteFor(type: PadType): Int = when (type) {
+        PadType.KICK -> 36
+        PadType.SNARE -> 38
+        PadType.LOW_SNARE -> 40
+        PadType.SNARE_RIM, PadType.LOW_SNARE_RIM -> 37
+        PadType.CLOSED_HAT -> 42
+        PadType.OPEN_HAT -> 46
+        PadType.CRASH -> 49
+        PadType.SPLASH -> 55
+        PadType.CRASH2 -> 57
+        PadType.RIDE -> 51
+        PadType.TOM -> 48
+        PadType.FLOOR_TOM -> 41
+        PadType.TOM_HIGH -> 50
+        PadType.TOM_MID -> 47
+        PadType.TOM_LOW -> 45
+    }
 
     fun connect() {
         val m = mgr ?: return
@@ -44,9 +61,9 @@ class MidiOut(ctx: Context) {
         }
     }
 
-    fun hit(padId: Int, velocity: Int = 110) {
+    fun hit(type: PadType, velocity: Int = 110) {
         val p = port ?: return
-        val n = notes.getOrNull(padId) ?: return
+        val n = noteFor(type)
         try {
             p.send(byteArrayOf(0x99.toByte(), n.toByte(), velocity.toByte()), 0, 3)
             h.postDelayed({
